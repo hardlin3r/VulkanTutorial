@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <vector>
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
@@ -11,6 +12,14 @@
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
 
+const std::vector<char const *> validationLayers{"VK_LAYER_KHRONOS_validation"};
+
+#ifdef NDEBUG
+constexpr bool enableValidationLayers = false;
+#else
+constexpr bool enableValidationLayers = true;
+#endif
+
 class HelloTriangleApplication {
   public:
     void run() {
@@ -20,22 +29,64 @@ class HelloTriangleApplication {
         cleanup();
     }
 
+    static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(
+        vk::DebugUtilsMessageSeverityFlagBitsEXT severity,
+        vk::DebugUtilsMessageTypeFlagsEXT type,
+        const vk::DebugUtilsMessengerCallbackDataEXT *pCallbackData, void *) {
+        std::cerr << "validation layer: type " << to_string(type)
+                  << " msg: " << pCallbackData->pMessage << std::endl;
+        return vk::False;
+    }
+
   private:
     GLFWwindow *window = nullptr;
     vk::raii::Context context;
     vk::raii::Instance instance = nullptr;
+    vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
+
+    std::vector<const char *> getRequiredExtensions() {
+        uint32_t glfwExtensionCount = 0;
+        auto glfwExtensions =
+            glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+        std::vector extensions(glfwExtensions,
+                               glfwExtensions + glfwExtensionCount);
+        if (enableValidationLayers) {
+            extensions.push_back(vk::EXTDebugUtilsExtensionName);
+        }
+        return extensions;
+    }
 
     void createInstance() {
         constexpr vk::ApplicationInfo appInfo{
+            .pApplicationName = "Hello Triangle!",
             .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
             .pEngineName = "No Engine",
             .engineVersion = VK_MAKE_VERSION(1, 0, 0),
             .apiVersion = vk::ApiVersion14};
-        // Get the required instance extensions from GLFW.
-        uint32_t glfwExtensionCount = 0;
-        auto glfwExtensions =
-            glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+        // Get the required layers
+        std::vector<char const *> requiredLayers;
+        if (enableValidationLayers) {
+            requiredLayers.assign(validationLayers.begin(),
+                                  validationLayers.end());
+        }
 
+        // Check if required layers are supported by the Vulkans implementation.
+        auto layerProperties = context.enumerateInstanceLayerProperties();
+        if (std::ranges::any_of(
+                requiredLayers, [&layerProperties](auto const &requiredLayer) {
+                    return std::ranges::none_of(
+                        layerProperties,
+                        [requiredLayer](auto const &layerProperty) {
+                            return strcmp(layerProperty.layerName,
+                                          requiredLayer) == 0;
+                        });
+                })) {
+            throw std::runtime_error(
+                "One or more required layers are not supported!");
+        }
+        // Get the required instance extensions from GLFW.
+        auto glfwExtensions = getRequiredExtensions();
+        uint32_t glfwExtensionCount = glfwExtensions.size();
         auto extensionProperties =
             context.enumerateInstanceExtensionProperties();
         for (uint32_t i = 0; i < glfwExtensionCount; ++i) {
@@ -53,10 +104,13 @@ class HelloTriangleApplication {
 
         vk::InstanceCreateInfo createInfo{
             .pApplicationInfo = &appInfo,
+            .enabledLayerCount = static_cast<uint32_t>(requiredLayers.size()),
+            .ppEnabledLayerNames = requiredLayers.data(),
             .enabledExtensionCount = glfwExtensionCount,
-            .ppEnabledExtensionNames = glfwExtensions};
+            .ppEnabledExtensionNames = glfwExtensions.data()};
         instance = vk::raii::Instance(context, createInfo);
     }
+
     void initWindow() {
         glfwInit();
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -64,7 +118,29 @@ class HelloTriangleApplication {
         window = glfwCreateWindow(WIDTH, HEIGHT, "MyVulkanTutorial", nullptr,
                                   nullptr);
     }
-    void initVulkan() { createInstance(); }
+    void setupDebugMessenger() {
+        if (!enableValidationLayers)
+            return;
+        vk::DebugUtilsMessageSeverityFlagsEXT severityFlags(
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eError);
+        vk::DebugUtilsMessageTypeFlagsEXT messageTypeFlags(
+            vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
+            vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance |
+            vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation);
+        vk::DebugUtilsMessengerCreateInfoEXT debugUtilsMessengerCreateInfoEXT{
+            .messageSeverity = severityFlags,
+            .messageType = messageTypeFlags,
+            .pfnUserCallback = &debugCallback};
+        debugMessenger = instance.createDebugUtilsMessengerEXT(
+            debugUtilsMessengerCreateInfoEXT);
+    }
+
+    void initVulkan() {
+        createInstance();
+        setupDebugMessenger();
+    }
     void mainLoop() {
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();

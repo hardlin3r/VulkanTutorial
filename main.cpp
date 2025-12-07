@@ -21,13 +21,6 @@ constexpr bool enableValidationLayers = false;
 constexpr bool enableValidationLayers = true;
 #endif
 
-std::vector<const char *> deviceExtensions = {
-    vk::KHRSwapchainExtensionName,
-    vk::KHRSpirv14ExtensionName,
-    vk::KHRSynchronization2ExtensionName,
-    vk::KHRCreateRenderpass2ExtensionName,
-};
-
 class HelloTriangleApplication {
   public:
     void run() {
@@ -52,6 +45,15 @@ class HelloTriangleApplication {
     vk::raii::Instance instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
     vk::raii::PhysicalDevice physicalDevice = nullptr;
+    vk::raii::Device device = nullptr;
+    vk::raii::Queue graphicsQueue = nullptr;
+
+    std::vector<const char *> deviceExtensions = {
+        vk::KHRSwapchainExtensionName,
+        vk::KHRSpirv14ExtensionName,
+        vk::KHRSynchronization2ExtensionName,
+        vk::KHRCreateRenderpass2ExtensionName,
+    };
 
     std::vector<const char *> getRequiredExtensions() {
         uint32_t glfwExtensionCount = 0;
@@ -150,7 +152,55 @@ class HelloTriangleApplication {
         createInstance();
         setupDebugMessenger();
         pickPhysicalDevice();
+        createLogicalDevice();
     }
+    void createLogicalDevice() {
+        std::vector<vk::QueueFamilyProperties> queueFamilyProperties =
+            physicalDevice.getQueueFamilyProperties();
+
+        // get the first index into queueFamilyProperties which supports
+        // graphics
+        auto graphicsQueueFamilyProperty =
+            std::ranges::find_if(queueFamilyProperties, [](auto const &qfp) {
+                return (qfp.queueFlags & vk::QueueFlagBits::eGraphics) !=
+                       static_cast<vk::QueueFlags>(0);
+            });
+        assert(graphicsQueueFamilyProperty != queueFamilyProperties.end() &&
+               "No graphics queue family found!");
+
+        auto graphicsIndex = static_cast<uint32_t>(std::distance(
+            queueFamilyProperties.begin(), graphicsQueueFamilyProperty));
+
+        // query for Vulkan 1.3 features
+        vk::StructureChain<vk::PhysicalDeviceFeatures2,
+                           vk::PhysicalDeviceVulkan13Features,
+                           vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>
+            featureChain = {
+                {}, // vk::PhysicalDeviceFeatures2
+                {.dynamicRendering =
+                     true}, // vk::PhysicalDeviceVulkan13Features
+                {.extendedDynamicState =
+                     true} // vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT
+            };
+
+        // create a Device
+        float queuePriority = 0.5f;
+        vk::DeviceQueueCreateInfo deviceQueueCreateInfo{
+            .queueFamilyIndex = graphicsIndex,
+            .queueCount = 1,
+            .pQueuePriorities = &queuePriority};
+        vk::DeviceCreateInfo deviceCreateInfo{
+            .pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>(),
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &deviceQueueCreateInfo,
+            .enabledExtensionCount =
+                static_cast<uint32_t>(deviceExtensions.size()),
+            .ppEnabledExtensionNames = deviceExtensions.data()};
+
+        device = vk::raii::Device(physicalDevice, deviceCreateInfo);
+        graphicsQueue = vk::raii::Queue(device, graphicsIndex, 0);
+    }
+
     void pickPhysicalDevice() {
         auto devices = instance.enumeratePhysicalDevices();
         const auto devIter =

@@ -1,3 +1,4 @@
+#include <cstdint>
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
@@ -21,6 +22,41 @@ class HelloTriangleApplication {
 
   private:
     GLFWwindow *window = nullptr;
+    vk::raii::Context context;
+    vk::raii::Instance instance = nullptr;
+
+    void createInstance() {
+        constexpr vk::ApplicationInfo appInfo{
+            .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
+            .pEngineName = "No Engine",
+            .engineVersion = VK_MAKE_VERSION(1, 0, 0),
+            .apiVersion = vk::ApiVersion14};
+        // Get the required instance extensions from GLFW.
+        uint32_t glfwExtensionCount = 0;
+        auto glfwExtensions =
+            glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+
+        auto extensionProperties =
+            context.enumerateInstanceExtensionProperties();
+        for (uint32_t i = 0; i < glfwExtensionCount; ++i) {
+            if (std::ranges::none_of(
+                    extensionProperties, [glfwExtension = glfwExtensions[i]](
+                                             auto const &extensionProperty) {
+                        return strcmp(extensionProperty.extensionName,
+                                      glfwExtension) == 0;
+                    })) {
+                throw std::runtime_error(
+                    "Required GLFW extension is not supported: " +
+                    std::string(glfwExtensions[i]));
+            }
+        }
+
+        vk::InstanceCreateInfo createInfo{
+            .pApplicationInfo = &appInfo,
+            .enabledExtensionCount = glfwExtensionCount,
+            .ppEnabledExtensionNames = glfwExtensions};
+        instance = vk::raii::Instance(context, createInfo);
+    }
     void initWindow() {
         glfwInit();
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -28,7 +64,7 @@ class HelloTriangleApplication {
         window = glfwCreateWindow(WIDTH, HEIGHT, "MyVulkanTutorial", nullptr,
                                   nullptr);
     }
-    void initVulkan() {}
+    void initVulkan() { createInstance(); }
     void mainLoop() {
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
